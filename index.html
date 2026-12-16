@@ -36,6 +36,10 @@ button.btn:disabled{opacity:.4;cursor:default}
 .res.ok{color:var(--ok)}.res.bad{color:var(--bad)}
 .pager{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:14px 0 30px}
 select{padding:7px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+.ex{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px dashed var(--line);font-size:.92rem;white-space:pre-wrap}
+.ex h4{margin:0 0 4px;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--accent)}
+.ex .mut{color:var(--muted)}
+.ex button{margin-left:8px}
 </style>
 </head>
 <body>
@@ -61,6 +65,44 @@ let part = 0, page = 0;
 const state = DATA.map(() => ({}));   // state[part][qIndex] = chosen option
 const $ = id => document.getElementById(id);
 const L = "ABCD";
+const EX = {};   // cached explanations: key -> {text, status, box}
+let samplePromise = null;
+function getSample(){ if(!samplePromise) samplePromise = (window.claude ? claude.use("sample") : Promise.resolve(null)).catch(()=>null); return samplePromise; }
+function paintEx(e){
+  const b = e.box; if(!b) return;
+  b.textContent = "";
+  const h = document.createElement("h4"); h.textContent = "Explanation"; b.appendChild(h);
+  const s = document.createElement("span");
+  if(e.status==="loading" && !e.text){ s.className="mut"; s.textContent="Generating explanation…"; }
+  else s.textContent = e.text || "";
+  b.appendChild(s);
+  if(e.status==="error"){
+    const m = document.createElement("span"); m.className="mut"; m.textContent = e.msg;
+    b.appendChild(m);
+    if(e.retry){ const r=document.createElement("button"); r.className="btn"; r.textContent="Try again"; r.onclick=e.retry; b.appendChild(r); }
+  }
+}
+async function loadEx(e, q, chosen, title){
+  e.status = "loading"; e.text = ""; paintEx(e);
+  const sample = await getSample();
+  if(!sample){ e.status="error"; e.msg="Explanations aren't available in this view."; e.retry=null; paintEx(e); return; }
+  const right = chosen===q.a;
+  const prompt = "You are a helpful tutor for Indian computer science teacher recruitment exams (PGT/TGT/CTET).\n"+
+   "Subject: "+title+"\nQuestion: "+q.q+"\n"+q.o.map((o,i)=>L[i]+") "+o).join("\n")+
+   "\nCorrect answer: "+L[q.a]+") "+q.o[q.a]+"\nStudent chose: "+L[chosen]+") "+q.o[chosen]+(right?" (correct)":" (wrong)")+
+   "\n\nExplain in 3 to 5 short sentences why "+L[q.a]+" is correct."+(right?"":" Then say briefly why option "+L[chosen]+" is wrong.")+
+   " Add one quick tip to remember it if useful. Plain text only, no markdown, no bullet symbols.";
+  try{
+    const r = await sample(prompt,{modelTier:"quick",onText:({text})=>{ e.text=text; paintEx(e); }});
+    e.text = r.text; e.status="done"; paintEx(e);
+  }catch(err){
+    e.status="error"; e.text="";
+    e.msg = err && err.code==="not_granted" ? "Permission for explanations was declined for this visit." :
+            err && err.code==="rate_limited" ? "Too many requests right now. Please wait a moment." : "Couldn't load the explanation.";
+    e.retry = err && err.code==="not_granted" ? null : () => loadEx(e,q,chosen,title);
+    paintEx(e);
+  }
+}
 
 function renderTabs(){
   const s = $("sub");
@@ -112,6 +154,11 @@ function render(){
       r.className = "res " + (right?"ok":"bad");
       r.textContent = right ? "✓ Correct!" : "✗ Wrong. Correct answer: "+L[q.a]+") "+q.o[q.a];
       card.appendChild(r);
+      const key = part+"-"+i;
+      const e = EX[key] || (EX[key] = {text:"",status:"new"});
+      const box = document.createElement("div"); box.className="ex"; card.appendChild(box);
+      e.box = box;
+      if(e.status==="new") loadEx(e,q,chosen,DATA[part].title); else paintEx(e);
     }
     list.appendChild(card);
   }
@@ -122,7 +169,7 @@ function render(){
 }
 $("prev").onclick = () => { page--; render(); window.scrollTo(0,0); };
 $("next").onclick = () => { page++; render(); window.scrollTo(0,0); };
-$("reset").onclick = () => { state[part] = {}; page = 0; render(); };
+$("reset").onclick = () => { Object.keys(EX).forEach(k=>{ if(k.startsWith(part+"-")) delete EX[k]; }); state[part] = {}; page = 0; render(); };
 render();
 </script>
 </body>
