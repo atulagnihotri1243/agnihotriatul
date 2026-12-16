@@ -45,6 +45,11 @@ select{padding:7px;border-radius:8px;border:1px solid var(--line);background:var
 <body>
 <div class="wrap">
 <h1>CS Teacher MCQ Practice</h1>
+<div id="keybar" hidden style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;font-size:.88rem">
+ <div style="margin-bottom:6px"><b>Explanations need an Anthropic API key.</b> Paste it once; it stays in this browser only and is sent only to api.anthropic.com.</div>
+ <div style="display:flex;gap:8px"><input id="keyin" type="password" placeholder="sk-ant-..." style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)"><button class="btn" id="keysave">Save key</button></div>
+ <div id="keymsg" style="color:var(--muted);margin-top:6px"></div>
+</div>
 <select id="sub" aria-label="Choose subject" style="width:100%;margin-bottom:6px;font-size:1rem;padding:10px"></select>
 <div class="bar">
  <div>Answered <b id="ans">0</b>/<b id="tot">0</b> · Correct <b id="cor">0</b> · Score <b id="pct">0%</b></div>
@@ -67,6 +72,18 @@ const $ = id => document.getElementById(id);
 const L = "ABCD";
 const EX = {};   // cached explanations: key -> {text, status, box}
 let samplePromise = null;
+function getKey(){ try{ return localStorage.getItem("anthropic_key")||""; }catch(e){ return window.__k||""; } }
+function setKey(k){ try{ localStorage.setItem("anthropic_key",k); }catch(e){ window.__k=k; } }
+async function viaApi(prompt){
+  const res = await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
+    headers:{"content-type":"application/json","x-api-key":getKey(),"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+    body:JSON.stringify({model:"claude-haiku-5-5",max_tokens:500,messages:[{role:"user",content:prompt}]})});
+  if(res.status===401||res.status===403) throw {code:"auth"};
+  if(res.status===429) throw {code:"rate_limited"};
+  if(!res.ok) throw {code:"http"};
+  const d = await res.json();
+  return {text:(d.content||[]).map(c=>c.text||"").join("")};
+}
 function getSample(){ if(!samplePromise) samplePromise = (window.claude ? claude.use("sample") : Promise.resolve(null)).catch(()=>null); return samplePromise; }
 function paintEx(e){
   const b = e.box; if(!b) return;
@@ -85,7 +102,7 @@ function paintEx(e){
 async function loadEx(e, q, chosen, title){
   e.status = "loading"; e.text = ""; paintEx(e);
   const sample = await getSample();
-  if(!sample){ e.status="error"; e.msg="Explanations aren't available in this view."; e.retry=null; paintEx(e); return; }
+  if(!sample && !getKey()){ e.status="error"; e.msg="Add your API key in the box at the top, then try again."; e.retry=()=>loadEx(e,q,chosen,title); $("keybar").hidden=false; paintEx(e); return; }
   const right = chosen===q.a;
   const prompt = "You are a helpful tutor for Indian computer science teacher recruitment exams (PGT/TGT/CTET).\n"+
    "Subject: "+title+"\nQuestion: "+q.q+"\n"+q.o.map((o,i)=>L[i]+") "+o).join("\n")+
@@ -93,11 +110,11 @@ async function loadEx(e, q, chosen, title){
    "\n\nExplain in 3 to 5 short sentences why "+L[q.a]+" is correct."+(right?"":" Then say briefly why option "+L[chosen]+" is wrong.")+
    " Add one quick tip to remember it if useful. Plain text only, no markdown, no bullet symbols.";
   try{
-    const r = await sample(prompt,{modelTier:"quick",onText:({text})=>{ e.text=text; paintEx(e); }});
+    const r = sample ? await sample(prompt,{modelTier:"quick",onText:({text})=>{ e.text=text; paintEx(e); }}) : await viaApi(prompt);
     e.text = r.text; e.status="done"; paintEx(e);
   }catch(err){
     e.status="error"; e.text="";
-    e.msg = err && err.code==="not_granted" ? "Permission for explanations was declined for this visit." :
+    e.msg = err && err.code==="auth" ? "That API key was rejected. Check it and save again." : err && err.code==="not_granted" ? "Permission for explanations was declined for this visit." :
             err && err.code==="rate_limited" ? "Too many requests right now. Please wait a moment." : "Couldn't load the explanation.";
     e.retry = err && err.code==="not_granted" ? null : () => loadEx(e,q,chosen,title);
     paintEx(e);
@@ -170,6 +187,8 @@ function render(){
 $("prev").onclick = () => { page--; render(); window.scrollTo(0,0); };
 $("next").onclick = () => { page++; render(); window.scrollTo(0,0); };
 $("reset").onclick = () => { Object.keys(EX).forEach(k=>{ if(k.startsWith(part+"-")) delete EX[k]; }); state[part] = {}; page = 0; render(); };
+$("keysave").onclick = () => { const k=$("keyin").value.trim(); if(k){ setKey(k); $("keyin").value=""; $("keymsg").textContent="Key saved. Answer a question or tap Try again."; } };
+getSample().then(s => { if(!s && !getKey()) $("keybar").hidden = false; });
 render();
 </script>
 </body>
